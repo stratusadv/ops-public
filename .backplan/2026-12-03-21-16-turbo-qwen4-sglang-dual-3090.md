@@ -159,3 +159,15 @@ they remain the external verification step.
       `low` is the lowest level that still thinks (`off` would be instruct).
       Server defaults fill only what a request leaves unset, so clients can
       raise effort or disable thinking per request. `bash -n` passes.
+5. Switched the checkpoint from RadixArk NVFP4 to palmfuture GPTQ-Int4 and
+   dropped the PLE patch (user approved after comparing the four new GPTQ
+   repacks on HF).
+    - What: `--model-path palmfuture/Qwen4-35B-A3B-GPTQ-Int4`; removed
+      `--fp4-gemm-backend marlin` and the `ple_fp8_sm86.py` fix (file deleted,
+      launch now runs only `qsa_decode_sm86.py`); header updated (experts-only
+      INT4, BF16 PLE ~38 GiB on NVMe).
+    - Why: GPTQ Int4 quantizes only routed experts (sym g128 desc_act off,
+      Marlin-compatible) and keeps attention/GDN/indexer/shared/MTP/PLE in
+      BF16, so the SM89 fp8-PLE gather gate never triggers and quality is the
+      best of the four repacks; the QSA CuTe decode gate is quant-independent
+      so its fix stays. `bash -n` passes.
