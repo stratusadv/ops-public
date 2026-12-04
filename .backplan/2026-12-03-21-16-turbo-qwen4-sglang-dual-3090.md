@@ -138,3 +138,15 @@ they remain the external verification step.
       qwen4_exp.py exactly once, the patched file compiles, and the decode
       matches reference e4m3fn for all 256 finite byte values; `bash -n` and
       `py_compile` pass. GPU boot remains the external test.
+3. Second live boot got past the PLE gather (patch applied) but crashed in the
+   QSA packed decode/verify varlen kernel: the vendored FA4 CuTe `pack_gqa`
+   epilogue cannot compile for this GQA/head-dim shape on SM86 (user log).
+    - What: added `fixes/qsa_decode_sm86.py`, a one-line dispatch widening that
+      routes SM86 into the existing portable Triton packed-decode branch
+      (`sparse_gqa_packed_decode_triton`, already used on ROCm); the setup
+      script now runs both fixes before launch.
+    - Why: on SM86 the QSA packed path's other options are all unavailable
+      (trtllm=SM100/120, FlyDSL=ROCm, FA2=not shipped), leaving only the broken
+      CuTe kernel; the Triton branch is the validated portable equivalent.
+      SM90+ keep their kernels. Verified locally: anchor matches once, patched
+      file compiles, `bash -n`/`py_compile` pass. GPU boot remains the test.

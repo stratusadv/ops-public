@@ -29,7 +29,9 @@
 # an upstream-verified platform for Qwen4, so the first boot on the host is
 # the real test. The FP8 PLE gather kernel upstream casts to tl.float8e4nv
 # (SM89+ only); fixes/ple_fp8_sm86.py rewrites that one branch to a portable
-# uint8 e4m3 decode at container start so the table gathers on Ampere.
+# uint8 e4m3 decode at container start so the table gathers on Ampere. The QSA
+# packed decode/verify varlen kernel (CuTe FA4) also fails on SM86;
+# fixes/qsa_decode_sm86.py routes Ampere to the portable Triton packed decode.
 
 # Source system environment variables (including HF_TOKEN from /etc/environment)
 if [ -f /etc/environment ]; then
@@ -62,7 +64,7 @@ docker run -d --restart unless-stopped --gpus all \
   -v /opt/models/ple_cache:/opt/models/ple_cache \
   -v "$(pwd)/fixes:/opt/fixes:ro" \
   lmsysorg/sglang:qwen4 \
-  bash -c "python /opt/fixes/ple_fp8_sm86.py && exec python -m sglang.launch_server \
+  bash -c "python /opt/fixes/ple_fp8_sm86.py && python /opt/fixes/qsa_decode_sm86.py && exec python -m sglang.launch_server \
   --model-path RadixArk/Qwen4-35B-A3B-NVFP4 \
   --served-model-name 'stratus.turbo' \
   --trust-remote-code \
