@@ -171,3 +171,11 @@ they remain the external verification step.
       BF16, so the SM89 fp8-PLE gather gate never triggers and quality is the
       best of the four repacks; the QSA CuTe decode gate is quant-independent
       so its fix stays. `bash -n` passes.
+6. GPTQ boot crashed at MoE init: `gptq_kernels.create_moe_runner` asserts
+   `get_moe_runner_backend().is_auto()`, but we still passed
+   `--moe-runner-backend marlin` (carried over from the NVFP4 config).
+    - What: removed `--moe-runner-backend marlin`; the runner stays auto and
+      SGLang selects `gptq_marlin` itself (log: "convertible to gptq_marlin").
+      Header notes the auto requirement.
+    - Why: the GPTQ MoE kernel only accepts auto; forcing marlin (valid for
+      NVFP4) is invalid here. `bash -n` passes.

@@ -6,7 +6,9 @@
 # a release yet). The checkpoint quantizes only the routed experts (gptqmodel,
 # sym, group 128, desc_act off); attention, GDN, indexer, shared expert, MTP
 # and the n-gram PLE table stay BF16, so --quantization stays unset (gptq
-# auto-detects) and the PLE gather never hits the SM89 fp8 gate. The ~38 GiB
+# auto-detects) and the PLE gather never hits the SM89 fp8 gate. The MoE runner
+# backend stays auto (the GPTQ MoE kernel asserts auto and picks gptq_marlin
+# itself). The ~38 GiB
 # BF16 PLE table is file-backed
 # on NVMe (/opt/models/ple_cache): the gather kernel reads rows through host
 # page tables, which needs a device reporting pageable memory access (HMM on
@@ -72,7 +74,6 @@ docker run -d --restart unless-stopped --gpus all \
   --port 8000 \
   --tp-size 2 \
   --disable-custom-all-reduce \
-  --moe-runner-backend marlin \
   --attention-backend triton \
   --linear-attn-prefill-backend triton \
   --linear-attn-decode-backend triton \
