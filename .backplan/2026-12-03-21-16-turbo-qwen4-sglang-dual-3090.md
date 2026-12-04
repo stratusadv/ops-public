@@ -179,3 +179,13 @@ they remain the external verification step.
       Header notes the auto requirement.
     - Why: the GPTQ MoE kernel only accepts auto; forcing marlin (valid for
       NVFP4) is invalid here. `bash -n` passes.
+7. Reverted the GPTQ switch back to NVFP4 + MTP (user chose the fastest proven
+   config after GPTQ failed to initialize the MTP draft).
+    - What: restored the setup script and `fixes/ple_fp8_sm86.py` from bd7afae
+      (NVFP4 model, fp4/moe marlin flags, both boot patches, thinking-low and
+      thinking sampling retained); QSA fix unchanged.
+    - Why: the experts-only GPTQ repacks leave the MTP head BF16 but SGLang
+      applies the global GPTQ quant config to the draft MoE, so NEXTN cannot
+      initialize (assert `is_auto`, and BF16 weights would not match GPTQ
+      params even with auto). NVFP4 + MTP booted and served earlier and keeps
+      the ~2-3x speculative decode multiplier. `bash -n` / `py_compile` pass.
