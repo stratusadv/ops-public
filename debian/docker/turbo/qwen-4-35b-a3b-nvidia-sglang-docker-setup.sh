@@ -27,7 +27,9 @@
 # MoE runner for the draft; DFlash2 needs a build newer than the published
 # qwen4 image. Context 65536, chunked prefill 2048, 16 concurrent. SM86 is not
 # an upstream-verified platform for Qwen4, so the first boot on the host is
-# the real test.
+# the real test. The FP8 PLE gather kernel upstream casts to tl.float8e4nv
+# (SM89+ only); fixes/ple_fp8_sm86.py rewrites that one branch to a portable
+# uint8 e4m3 decode at container start so the table gathers on Ampere.
 
 # Source system environment variables (including HF_TOKEN from /etc/environment)
 if [ -f /etc/environment ]; then
@@ -58,8 +60,9 @@ docker run -d --restart unless-stopped --gpus all \
   -e HF_TOKEN="${HF_TOKEN}" \
   -v ~/.cache/huggingface:/root/.cache/huggingface \
   -v /opt/models/ple_cache:/opt/models/ple_cache \
+  -v "$(pwd)/fixes:/opt/fixes:ro" \
   lmsysorg/sglang:qwen4 \
-  python -m sglang.launch_server \
+  bash -c "python /opt/fixes/ple_fp8_sm86.py && exec python -m sglang.launch_server \
   --model-path RadixArk/Qwen4-35B-A3B-NVFP4 \
   --served-model-name 'stratus.turbo' \
   --trust-remote-code \
@@ -100,7 +103,7 @@ docker run -d --restart unless-stopped --gpus all \
   --speculative-moe-runner-backend triton \
   --tool-call-parser qwen4 \
   --reasoning-parser qwen4 \
-  --default-chat-template-kwargs '{"enable_thinking": false}' \
-  --preferred-sampling-params '{"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0}'
+  --default-chat-template-kwargs '{\"enable_thinking\": false}' \
+  --preferred-sampling-params '{\"temperature\": 0.7, \"top_p\": 0.8, \"top_k\": 20, \"min_p\": 0.0, \"presence_penalty\": 1.5, \"repetition_penalty\": 1.0}'"
 
 source ../sh/vllm-docker-restart-service-install.sh

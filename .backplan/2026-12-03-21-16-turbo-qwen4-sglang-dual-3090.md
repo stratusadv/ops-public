@@ -122,3 +122,19 @@ they remain the external verification step.
       same driver stack; HiCache + hybrid GDN/QSA + NEXTN is verified upstream
       on GB300 and MI355X for the same architecture family.
     - Re-test: `bash -n` exited 0 (SYNTAX_OK) after the edit.
+2. First live boot on the 3090 host crashed at CUDA-graph capture: the FP8 PLE
+   gather Triton kernel casts to `tl.float8e4nv`, an SM89+ type, so the NVFP4
+   export's FP8 n-gram table cannot be gathered on SM86 (user-supplied log).
+    - What: added `debian/docker/turbo/fixes/ple_fp8_sm86.py`, a house-style
+      in-container patch that rewrites only that kernel branch to load uint8
+      and decode e4m3 with integer math; the setup script mounts `fixes/` and
+      wraps the launch in `bash -c "python /opt/fixes/ple_fp8_sm86.py && exec
+      python -m sglang.launch_server ..."`.
+    - Why: no supported configuration avoids the gate (bf16-PLE auto-switch is
+      rejected with PLE offload; the bf16 checkpoint exceeds 48 GB VRAM; online
+      `nvfp4_online` only supports Blackwell MoE backends; no AWQ/GPTQ INT4
+      repack exists yet). The portable decode keeps the 4-bit + NVMe + HiCache
+      design intact. Verified locally: the patch regex matches upstream
+      qwen4_exp.py exactly once, the patched file compiles, and the decode
+      matches reference e4m3fn for all 256 finite byte values; `bash -n` and
+      `py_compile` pass. GPU boot remains the external test.
