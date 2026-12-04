@@ -150,3 +150,12 @@ they remain the external verification step.
       CuTe kernel; the Triton branch is the validated portable equivalent.
       SM90+ keep their kernels. Verified locally: anchor matches once, patched
       file compiles, `bash -n`/`py_compile` pass. GPU boot remains the test.
+4. User switched turbo from instruct to thinking-on at the lowest effort.
+    - What: `--default-chat-template-kwargs` now
+      `{"enable_thinking": true, "reasoning_effort": "low"}` and
+      `--preferred-sampling-params` switched to Qwen's thinking preset
+      (temp 1.0, top_p 0.95, presence_penalty 0.0).
+    - Why: "run turbo with thinking but default to the lowest reasoning level";
+      `low` is the lowest level that still thinks (`off` would be instruct).
+      Server defaults fill only what a request leaves unset, so clients can
+      raise effort or disable thinking per request. `bash -n` passes.

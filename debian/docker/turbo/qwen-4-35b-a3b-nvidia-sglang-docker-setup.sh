@@ -20,10 +20,10 @@
 # covers the pinned HiCache pools. The experts shard over TP2 (~13.5 GiB/GPU).
 # QSA indexer
 # and KV stay bfloat16 (the fp8 indexer needs SM90+); attention and GDN run on
-# triton (the flashinfer GDN auto-default applies only to SM100). Instruct
-# mode (no thinking), enable_thinking off, with Qwen's non-thinking sampling
-# preset applied server-side (the checkpoint generation_config ships the
-# thinking preset). MTP (NEXTN 3/1/4) from the in-checkpoint BF16 head, triton
+# triton (the flashinfer GDN auto-default applies only to SM100). Thinking is
+# ON but defaults to the lowest effort (reasoning_effort low) for fast turns;
+# clients can raise it per request. Qwen's thinking sampling preset is applied
+# server-side. MTP (NEXTN 3/1/4) from the in-checkpoint BF16 head, triton
 # MoE runner for the draft; DFlash2 needs a build newer than the published
 # qwen4 image. Context 65536, chunked prefill 2048, 16 concurrent. SM86 is not
 # an upstream-verified platform for Qwen4, so the first boot on the host is
@@ -105,7 +105,7 @@ docker run -d --restart unless-stopped --gpus all \
   --speculative-moe-runner-backend triton \
   --tool-call-parser qwen4 \
   --reasoning-parser qwen4 \
-  --default-chat-template-kwargs '{\"enable_thinking\": false}' \
-  --preferred-sampling-params '{\"temperature\": 0.7, \"top_p\": 0.8, \"top_k\": 20, \"min_p\": 0.0, \"presence_penalty\": 1.5, \"repetition_penalty\": 1.0}'"
+  --default-chat-template-kwargs '{\"enable_thinking\": true, \"reasoning_effort\": \"low\"}' \
+  --preferred-sampling-params '{\"temperature\": 1.0, \"top_p\": 0.95, \"top_k\": 20, \"min_p\": 0.0, \"presence_penalty\": 0.0, \"repetition_penalty\": 1.0}'"
 
 source ../sh/vllm-docker-restart-service-install.sh
