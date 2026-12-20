@@ -1,0 +1,25 @@
+[Unit]
+Description=Background Removal Service
+After=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/environment
+Environment=HF_HUB_OFFLINE=1
+Environment=HIP_VISIBLE_DEVICES=0
+Environment=MIOPEN_CUSTOM_CACHE_DIR=/var/cache/background-removal/miopen
+Environment=MIOPEN_USER_DB_PATH=/var/cache/background-removal/miopen
+Environment=XDG_CACHE_HOME=/var/cache/background-removal
+ExecStart=/opt/background-removal/.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8003
+WorkingDirectory=/opt/background-removal
+CacheDirectory=background-removal
+User=root
+Group=root
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
