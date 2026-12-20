@@ -1,0 +1,31 @@
+[Unit]
+Description=Image Generation Service
+After=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/environment
+Environment=HF_HUB_OFFLINE=1
+Environment=HIP_VISIBLE_DEVICES=1
+Environment=MIOPEN_CUSTOM_CACHE_DIR=/var/cache/image-generation/miopen
+Environment=MIOPEN_DEBUG_CONV_GEMM=0
+Environment=MIOPEN_FIND_MODE=FAST
+Environment=MIOPEN_USER_DB_PATH=/var/cache/image-generation/miopen
+Environment=USE_HUB_KERNELS=NO
+Environment=XDG_CACHE_HOME=/var/cache/image-generation
+ExecStart=/opt/image-generation/.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8004
+WorkingDirectory=/opt/image-generation
+CacheDirectory=image-generation
+User=root
+Group=root
+MemoryMax=12G
+MemorySwapMax=0
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
