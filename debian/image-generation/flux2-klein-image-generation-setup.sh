@@ -3,8 +3,8 @@
 set -euo pipefail
 
 INSTALL_DIRECTORY=/opt/image-generation
-MODEL_REVISION=f332072aa78be7aecdf3ee76d5c247082da564a6
-MODEL_URL=https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/$MODEL_REVISION
+MODEL_REVISION=e7b7dc27f91deacad38e78976d1f2b499d76a294
+MODEL_URL=https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/$MODEL_REVISION
 ROCM_INDEX_URL=https://stable.repo.amd.com/rocm/whl-next/
 UV=/root/.local/bin/uv
 
@@ -33,27 +33,47 @@ model_download() {
         fi
 
         mv "$target.part" "$target"
-    done <<'EOF'
-18a90e1bc117a29a8b7961bb200c86ff0b9704609e87c7171511dc724fcdc9d3  model_index.json
-3b979ab0956e4f5e8d02ec409ac6a4ece1555191d15bd10788fdc85fea5d13fc  scheduler/scheduler_config.json
-8ba006f74fecfaaeb392872a60f4a480e7ec9860153d2e1b769ec81f9a147f8a  text_encoder/config.json
-2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2  text_encoder/generation_config.json
-328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223  text_encoder/model-00001-of-00003.safetensors
-6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5  text_encoder/model-00002-of-00003.safetensors
-7ca841ee75b9c61267c0c6148fd8d096d3d21b6d3e161256a9b878154f91fc52  text_encoder/model-00003-of-00003.safetensors
-6dc0981b8829fead746441f68f38f24c5ca4a3a66351f652c26c6df0efc43ab2  text_encoder/model.safetensors.index.json
+    done < <(model_files)
+}
+
+model_files() {
+    cat <<'EOF'
+51a76cb1cf3ed37423a1128c79c22faee8e6fbe7f5aaeb737f0a258930dbaac0  model_index.json
+067afb012cef64553a763447d1efd93daeffcc0123ca7e25b09f8de20b90762e  scheduler/scheduler_config.json
+214b4c29a0d975e9fddf9994a5673f22cb2c4c5750352f9227c2c3251ebeab40  text_encoder/config.json
+4347b1aeed2b2b78bc059920a0b7f5fec71482e1344952b76d7665d638d71f13  text_encoder/generation_config.json
+8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea  text_encoder/model-00001-of-00002.safetensors
+82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07  text_encoder/model-00002-of-00002.safetensors
+06b3d5319b6d76d1a4a2433419180016cfd54ed62d086a5e6567a809f8c82634  text_encoder/model.safetensors.index.json
+c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680  tokenizer/added_tokens.json
+a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8  tokenizer/chat_template.jinja
 8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5  tokenizer/merges.txt
+76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd  tokenizer/special_tokens_map.json
 aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4  tokenizer/tokenizer.json
-d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101  tokenizer/tokenizer_config.json
+443bfa629eb16387a12edbf92a76f6a6f10b2af3b53d87ba1550adfcf45f7fa0  tokenizer/tokenizer_config.json
 ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910  tokenizer/vocab.json
-06d49d1ae533f825c4704cc616fc8bc7826e9d449dde292cc7a95163c69af24a  transformer/config.json
-95facd593e2549e8252acb571c653d57f7ddb7f1060d4e81712f152555a88804  transformer/diffusion_pytorch_model-00001-of-00003.safetensors
-a4bbe43ee184a1fb5af4b412d27555f532893bdc3165b1149e304ed82b5d7015  transformer/diffusion_pytorch_model-00002-of-00003.safetensors
-aba4e37a590e63210878160a718d916d80398f4e1f78ab6c9b2b2a00d92769fa  transformer/diffusion_pytorch_model-00003-of-00003.safetensors
-182a119d8018bfc61c9a62685a384af3b7d4a2f8aabbe766e07c9e1eda5b97ab  transformer/diffusion_pytorch_model.safetensors.index.json
-e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd  vae/config.json
-f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3  vae/diffusion_pytorch_model.safetensors
+09733c74a3da6d17dd0a0472a091a8950c7c6935889c32c16cc800ede05029de  transformer/config.json
+9f29f9edcfdae452a653ffb51a534ca4decd389952c225724ff3b94042612a6e  transformer/diffusion_pytorch_model.safetensors
+0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948  vae/config.json
+ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04  vae/diffusion_pytorch_model.safetensors
 EOF
+}
+
+model_prune() {
+    local listed path relative
+
+    listed=$(model_files | awk '{ print $2 }')
+
+    while IFS= read -r -d '' path; do
+        relative=${path#"$INSTALL_DIRECTORY/model/"}
+
+        if ! grep -qxF "$relative" <<< "$listed"; then
+            echo "Removing $relative"
+            rm -f "$path"
+        fi
+    done < <(find "$INSTALL_DIRECTORY/model" -type f -print0)
+
+    find "$INSTALL_DIRECTORY/model" -mindepth 1 -type d -empty -delete
 }
 
 if [ "$EUID" -ne 0 ]; then
@@ -96,6 +116,7 @@ mkdir -p "$INSTALL_DIRECTORY/model"
     transformers==5.27.1 \
     uvicorn==0.58.0
 
+model_prune
 model_download
 
 install -m 0644 app.py "$INSTALL_DIRECTORY/app.py"

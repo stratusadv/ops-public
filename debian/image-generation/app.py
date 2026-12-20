@@ -13,12 +13,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from anyio import CapacityLimiter, WouldBlock, to_thread
-from diffusers import (
-    DiffusionPipeline,
-    ZImageImg2ImgPipeline,
-    ZImageInpaintPipeline,
-    ZImagePipeline,
-)
+from diffusers import Flux2KleinPipeline
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from PIL import Image, ImageOps
 from starlette.datastructures import FormData, UploadFile
@@ -26,30 +21,29 @@ from starlette.types import Message, Receive
 
 
 ASPECT_RATIO_MAX = 4
+BACKDROP = (128, 128, 128, 255)
 DEVICE = 'cuda'
-FORM_FIELDS_MAX = 5
+FORM_FIELDS = ('height', 'image', 'prompt', 'seed', 'width')
 GENERATION_CONCURRENT_MAX = 2
 GENERATION_PENDING_MAX = 4
-GENERATION_STEPS = 9
+GENERATION_STEPS = 4
+GUIDANCE_SCALE = 1.0
 ICC_PROFILE_MODES = ('RGB', 'RGBA')
 IMAGE_FORMATS = ('JPEG', 'PNG', 'WEBP')
 IMAGE_PIXELS_MAX = 64 * 1024 * 1024
 IMAGE_SIDE_MAX = 16383
-INPAINT_BACKDROP = (128, 128, 128, 255)
 MODEL_PATH = Path(__file__).resolve().parent / 'model'
 PATCH_SIZE = 16
-PIXELS_MAX = 2048 * 1024
 PROMPT_TOKENS_MAX = 512
+REFERENCE_PIXELS_MAX = 1024 * 1024
 RETRY_AFTER_SECONDS = 30
 SEED_LIMIT = 2**32
 SIZE_DEFAULT = 1024
 SIZE_MAX = 2048
 SIZE_MIN = 256
-STRENGTH_DEFAULT = 0.6
 UPLOAD_BYTES_MAX = 64 * 1024 * 1024
 WARMUP_PROMPT = 'A tractor parked on a gravel lot on a clear day'
 WEBP_OPTIONS = {'lossless': True, 'method': 0, 'quality': 0}
-WORKING_PIXELS = 1024 * 1024
 
 api_key = os.environ.get('VLLM_API_KEY', '')
 
@@ -61,20 +55,10 @@ admission_limiter = CapacityLimiter(GENERATION_PENDING_MAX)
 app = FastAPI()
 generation_limiter = CapacityLimiter(GENERATION_CONCURRENT_MAX)
 generation_lock = threading.Lock()
+pipeline = Flux2KleinPipeline.from_pretrained(MODEL_PATH, device_map=DEVICE, dtype=torch.bfloat16)
 
-text_to_image_pipeline = ZImagePipeline.from_pretrained(
-    MODEL_PATH,
-    device_map=DEVICE,
-    dtype=torch.bfloat16,
-)
-
-image_to_image_pipeline = ZImageImg2ImgPipeline(**text_to_image_pipeline.components)
-inpaint_pipeline = ZImageInpaintPipeline(**text_to_image_pipeline.components)
-
-image_to_image_pipeline.set_progress_bar_config(disable=True)
-inpaint_pipeline.set_progress_bar_config(disable=True)
-text_to_image_pipeline.set_progress_bar_config(disable=True)
-text_to_image_pipeline(WARMUP_PROMPT, guidance_scale=0.0, num_inference_steps=GENERATION_STEPS)
+pipeline.set_progress_bar_config(disable=True)
+pipeline(guidance_scale=GUIDANCE_SCALE, num_inference_steps=GENERATION_STEPS, prompt=WARMUP_PROMPT)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,17 +91,33 @@ def api_key_verify(authorization: str = Header(default='')) -> None:
         raise HTTPException(status_code=401, detail=message)
 
 
-def form_float(form: FormData, name: str) -> float | None:
-    text = form_text(form, name)
+def cutout_run(image: Image.Image, prompt: str, seed: int) -> Image.Image:
+    backdrop = Image.new('RGBA', image.size, BACKDROP)
+    flattened = Image.alpha_composite(backdrop, image).convert('RGB')
+    background = edit_run(flattened, prompt, seed).convert('RGBA')
 
-    if text is None:
-        return None
+    return Image.alpha_composite(background, image).convert('RGB')
 
-    try:
-        return float(text)
-    except ValueError as error:
-        message = f'The {name} field is not a number.'
-        raise HTTPException(status_code=400, detail=message) from error
+
+def edit_run(image: Image.Image, prompt: str, seed: int) -> Image.Image:
+    size = reference_size(image.size)
+    reference = image.resize(size, Image.Resampling.LANCZOS)
+    generated = pipeline_run(prompt, seed, height=size[1], image=reference, width=size[0])
+
+    return generated.resize(image.size, Image.Resampling.LANCZOS)
+
+
+def form_fields_verify(form: FormData) -> None:
+    unknown = sorted(set(form.keys()) - set(FORM_FIELDS))
+    sized = form.get('height') is not None or form.get('width') is not None
+
+    if unknown:
+        message = f'The form has fields that the service does not take: {", ".join(unknown)}.'
+        raise HTTPException(status_code=400, detail=message)
+
+    if sized and form.get('image') is not None:
+        message = 'Width and height apply only without an image, because the result keeps its size.'
+        raise HTTPException(status_code=400, detail=message)
 
 
 def form_int(form: FormData, name: str) -> int | None:
@@ -146,7 +146,9 @@ def form_text(form: FormData, name: str) -> str | None:
 async def generation_of(request: Request) -> Generation:
     request_bounded = Request(request.scope, ReceiveBounded(request.receive))
 
-    async with request_bounded.form(max_files=1, max_fields=FORM_FIELDS_MAX) as form:
+    async with request_bounded.form(max_files=1, max_fields=len(FORM_FIELDS)) as form:
+        form_fields_verify(form)
+
         prompt = prompt_of(form)
         seed = seed_of(form)
         upload = form.get('image')
@@ -156,9 +158,9 @@ async def generation_of(request: Request) -> Generation:
             raise HTTPException(status_code=400, detail=message)
 
         if upload is None:
-            render = partial(text_render, prompt, seed, *text_options(form))
+            render = partial(text_render, prompt, seed, *text_size(form))
         else:
-            render = partial(photo_render, upload.file, prompt, seed, photo_options(form))
+            render = partial(photo_render, upload.file, prompt, seed)
 
         return await to_thread.run_sync(render, limiter=generation_limiter)
 
@@ -219,95 +221,18 @@ async def image_generation(request: Request) -> Response:
     return Response(content=generation.webp, headers=headers, media_type='image/webp')
 
 
-def image_to_image_run(
-    image: Image.Image,
-    prompt: str,
-    seed: int,
-    strength: float | None,
-) -> Image.Image:
-    size = working_size(image.size)
-    resized = image.resize(size, Image.Resampling.LANCZOS)
-
-    generated = pipeline_run(
-        image_to_image_pipeline,
-        prompt,
-        seed,
-        height=size[1],
-        image=resized,
-        strength=STRENGTH_DEFAULT if strength is None else strength,
-        width=size[0],
-    )
-
-    return generated.resize(image.size, Image.Resampling.LANCZOS)
-
-
-def inpaint_mask(alpha: Image.Image, size: tuple[int, int]) -> Image.Image:
-    width, height = size
-    alpha_working = alpha.resize(size, Image.Resampling.BOX)
-    translucent = alpha_working.point(lambda value: 255 if value < 255 else 0)
-    cells = translucent.resize((width // PATCH_SIZE, height // PATCH_SIZE), Image.Resampling.BOX)
-    covered = cells.point(lambda value: 255 if value > 0 else 0)
-
-    return covered.resize(size, Image.Resampling.NEAREST)
-
-
-def inpaint_run(image: Image.Image, prompt: str, seed: int) -> Image.Image:
-    size = working_size(image.size)
-    backdrop = Image.new('RGBA', size, INPAINT_BACKDROP)
-    resized = image.resize(size, Image.Resampling.LANCZOS)
-    flattened = Image.alpha_composite(backdrop, resized).convert('RGB')
-    mask = inpaint_mask(image.getchannel('A'), size)
-
-    generated = pipeline_run(
-        inpaint_pipeline,
-        prompt,
-        seed,
-        height=size[1],
-        image=flattened,
-        mask_image=mask,
-        strength=1.0,
-        width=size[0],
-    )
-
-    background = generated.resize(image.size, Image.Resampling.LANCZOS).convert('RGBA')
-    return Image.alpha_composite(background, image).convert('RGB')
-
-
-def photo_options(form: FormData) -> float | None:
-    strength = form_float(form, 'strength')
-
-    if form.get('height') is not None or form.get('width') is not None:
-        message = 'Width and height apply only without an image, because the result keeps its size.'
-        raise HTTPException(status_code=400, detail=message)
-
-    if strength is not None and not 0 < strength <= 1:
-        message = 'The strength must be above 0 and at most 1.'
-        raise HTTPException(status_code=400, detail=message)
-
-    return strength
-
-
-def photo_render(upload: BinaryIO, prompt: str, seed: int, strength: float | None) -> Generation:
+def photo_render(upload: BinaryIO, prompt: str, seed: int) -> Generation:
     image, icc_profile = image_decode(upload)
 
-    if image.mode == 'RGBA' and strength is not None:
-        message = 'Strength applies only to an image with no transparent areas.'
-        raise HTTPException(status_code=400, detail=message)
-
     if image.mode == 'RGBA':
-        result = inpaint_run(image, prompt, seed)
+        result = cutout_run(image, prompt, seed)
     else:
-        result = image_to_image_run(image, prompt, seed, strength)
+        result = edit_run(image, prompt, seed)
 
     return Generation(seed=seed, webp=webp_encode(result, icc_profile))
 
 
-def pipeline_run(
-    pipeline: DiffusionPipeline,
-    prompt: str,
-    seed: int,
-    **inputs: object,
-) -> Image.Image:
+def pipeline_run(prompt: str, seed: int, **inputs: object) -> Image.Image:
     with generation_lock:
         tokens = prompt_tokens(prompt)
 
@@ -318,10 +243,10 @@ def pipeline_run(
         generator = torch.Generator(device=DEVICE).manual_seed(seed)
 
         output = pipeline(
-            prompt,
             generator=generator,
-            guidance_scale=0.0,
+            guidance_scale=GUIDANCE_SCALE,
             num_inference_steps=GENERATION_STEPS,
+            prompt=prompt,
             **inputs,
         )
 
@@ -340,16 +265,27 @@ def prompt_of(form: FormData) -> str:
 
 def prompt_tokens(prompt: str) -> int:
     messages = [{'content': prompt, 'role': 'user'}]
-    tokenizer = text_to_image_pipeline.tokenizer
+    tokenizer = pipeline.tokenizer
 
     text = tokenizer.apply_chat_template(
         messages,
         add_generation_prompt=True,
-        enable_thinking=True,
+        enable_thinking=False,
         tokenize=False,
     )
 
     return len(tokenizer(text).input_ids)
+
+
+def reference_size(size: tuple[int, int]) -> tuple[int, int]:
+    width, height = size
+
+    if max(width, height) > ASPECT_RATIO_MAX * min(width, height):
+        message = f'One side of the image is more than {ASPECT_RATIO_MAX} times the other.'
+        raise HTTPException(status_code=400, detail=message)
+
+    scale = math.sqrt(REFERENCE_PIXELS_MAX / (width * height)) / PATCH_SIZE
+    return (math.floor(width * scale) * PATCH_SIZE, math.floor(height * scale) * PATCH_SIZE)
 
 
 def seed_of(form: FormData) -> int:
@@ -365,29 +301,21 @@ def seed_of(form: FormData) -> int:
     return seed
 
 
-def text_options(form: FormData) -> tuple[int, int]:
+def text_render(prompt: str, seed: int, width: int, height: int) -> Generation:
+    image = pipeline_run(prompt, seed, height=height, width=width)
+    return Generation(seed=seed, webp=webp_encode(image, None))
+
+
+def text_size(form: FormData) -> tuple[int, int]:
     height = form_int(form, 'height')
     width = form_int(form, 'width')
     size = (SIZE_DEFAULT if width is None else width, SIZE_DEFAULT if height is None else height)
-
-    if form.get('strength') is not None:
-        message = 'Strength applies only with an image.'
-        raise HTTPException(status_code=400, detail=message)
 
     if any(side < SIZE_MIN or side > SIZE_MAX or side % PATCH_SIZE != 0 for side in size):
         message = f'Width and height must be {SIZE_MIN} to {SIZE_MAX}, in steps of {PATCH_SIZE}.'
         raise HTTPException(status_code=400, detail=message)
 
-    if size[0] * size[1] > PIXELS_MAX:
-        message = f'Width times height must be at most {PIXELS_MAX}.'
-        raise HTTPException(status_code=400, detail=message)
-
     return size
-
-
-def text_render(prompt: str, seed: int, width: int, height: int) -> Generation:
-    image = pipeline_run(text_to_image_pipeline, prompt, seed, height=height, width=width)
-    return Generation(seed=seed, webp=webp_encode(image, None))
 
 
 def webp_encode(image: Image.Image, icc_profile: bytes | None) -> bytes:
@@ -396,14 +324,3 @@ def webp_encode(image: Image.Image, icc_profile: bytes | None) -> bytes:
     image.save(buffer, format='WEBP', icc_profile=icc_profile, **WEBP_OPTIONS)
 
     return buffer.getvalue()
-
-
-def working_size(size: tuple[int, int]) -> tuple[int, int]:
-    width, height = size
-
-    if max(width, height) > ASPECT_RATIO_MAX * min(width, height):
-        message = f'One side of the image is more than {ASPECT_RATIO_MAX} times the other.'
-        raise HTTPException(status_code=400, detail=message)
-
-    scale = math.sqrt(WORKING_PIXELS / (width * height)) / PATCH_SIZE
-    return (round(width * scale) * PATCH_SIZE, round(height * scale) * PATCH_SIZE)
