@@ -10,9 +10,12 @@ import torch
 from pathlib import Path
 from typing import BinaryIO
 
-from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pyannote.audio import Pipeline
 from pyannote.core import Annotation
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.types import Message, Receive
 
 
 AUDIO_SECONDS_MAX = 6 * 60 * 60
@@ -31,6 +34,22 @@ pipeline_lock = threading.Lock()
 pipeline.to(torch.device('cuda'))
 
 
+class ReceiveBounded:
+    def __init__(self, receive: Receive) -> None:
+        self.receive = receive
+        self.received_bytes = 0
+
+    async def __call__(self) -> Message:
+        asgi_message = await self.receive()
+        self.received_bytes += len(asgi_message.get('body', b''))
+
+        if self.received_bytes > UPLOAD_BYTES_MAX:
+            message = f'The upload is larger than {UPLOAD_BYTES_MAX} bytes.'
+            raise HTTPException(status_code=413, detail=message)
+
+        return asgi_message
+
+
 def api_key_verify(authorization: str = Header(default='')) -> None:
     if not api_key:
         return
@@ -43,20 +62,29 @@ def api_key_verify(authorization: str = Header(default='')) -> None:
 
 
 @app.post('/v1/audio/diarization', dependencies=[Depends(api_key_verify)])
-def diarization(file: UploadFile) -> dict[str, list[dict[str, float | int]]]:
-    with tempfile.NamedTemporaryFile() as upload:
-        diarization_upload_copy(source=file.file, target=upload)
-        upload.flush()
+async def diarization(request: Request) -> dict[str, list[dict[str, float | int]]]:
+    request_bounded = Request(request.scope, ReceiveBounded(request.receive))
 
-        waveform = diarization_waveform_decode(Path(upload.name))
+    async with request_bounded.form(max_files=1, max_fields=0) as form:
+        upload = form.get('file')
 
+        if not isinstance(upload, UploadFile):
+            message = 'The request has no file in a multipart field named file.'
+            raise HTTPException(status_code=400, detail=message)
+
+        waveform = await run_in_threadpool(diarization_upload_decode, upload.file)
+
+    turns = await run_in_threadpool(diarization_pipeline_run, waveform)
+
+    return {'turns': turns}
+
+
+def diarization_pipeline_run(waveform: torch.Tensor) -> list[dict[str, float | int]]:
     with pipeline_lock:
         audio = {'waveform': waveform, 'sample_rate': SAMPLE_RATE_HZ}
         output = pipeline(audio)
 
-    turns = diarization_turns(output.exclusive_speaker_diarization)
-
-    return {'turns': turns}
+    return diarization_turns(output.exclusive_speaker_diarization)
 
 
 def diarization_turns(annotation: Annotation) -> list[dict[str, float | int]]:
@@ -101,8 +129,8 @@ def diarization_upload_copy(*, source: BinaryIO, target: BinaryIO) -> None:
         size_bytes += len(chunk)
 
         if size_bytes > UPLOAD_BYTES_MAX:
-            message = f'The upload is larger than {UPLOAD_BYTES_MAX} bytes.'
-            raise HTTPException(status_code=413, detail=message)
+            message = f'invariant violated: the upload passed {UPLOAD_BYTES_MAX} bytes'
+            raise RuntimeError(message)
 
         written_bytes = target.write(chunk)
 
@@ -112,6 +140,14 @@ def diarization_upload_copy(*, source: BinaryIO, target: BinaryIO) -> None:
 
     message = f'invariant violated: the upload ran past {UPLOAD_CHUNK_COUNT_MAX} chunks'
     raise RuntimeError(message)
+
+
+def diarization_upload_decode(source: BinaryIO) -> torch.Tensor:
+    with tempfile.NamedTemporaryFile() as upload:
+        diarization_upload_copy(source=source, target=upload)
+        upload.flush()
+
+        return diarization_waveform_decode(Path(upload.name))
 
 
 def diarization_waveform_decode(path: Path) -> torch.Tensor:
